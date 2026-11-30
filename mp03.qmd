@@ -51,28 +51,12 @@ theme_set(
 )
 ```
 
-## Data Acquisition
-
-```{r}
-#| label: data-cache
-
-# Download data only when a local copy is unavailable
-load_cached_data <- function(filename, download_function) {
-  path <- file.path("data/mp03", filename)
-
-  if (!file.exists(path)) {
-    result <- download_function()
-    saveRDS(result, path)
-  }
-
-  readRDS(path)
-}
-```
 ## Introduction
 
 For this project, I chose to focus on Chinese American communities because it resonates with my own background and I think it’s interesting to see what statistics show about the Chinese American population versus what I have experienced as a Chinese American living in NYC. Growing up, I always viewed Chinese Americans as a minority population and even though I have been able to meet more people with a similar background as I’ve gotten older, I am still intrigued by what story the numbers show. 
 
 In my youth, my direct connection with my Chinese American background was always Manhattan’s Chinatown. To me, that is the most original and authentic version of Chinatown. Today, Manhattan’s Chinatown feels a lot less authentic to me than I have remembered and instead, Flushing is now the new Chinatown. 
+
 
 ### Data Sources
 - **2020–2024 American Community Survey (ACS)**
@@ -92,14 +76,32 @@ In my youth, my direct connection with my Chinese American background was always
     - Used to compare socioeconomic conditions across communities
 
 ### Central Research Question
-Has the geographic center of NYC's Chinese community shifted beyond Manhattan's Chinatown, and how do these communities differ in their demographic, housing and socioeconomic characteristics?
+How does the geographic distribution of NYC's Chinese American population extend beyond Manhattan's Chinatown, and how do these communities differ in their demographic, housing, and socioeconomic characteristics?
+
+## Data Acquisition
+
+```{r}
+#| label: data-cache
+
+# Download data only when a local copy is unavailable
+load_cached_data <- function(filename, download_function) {
+  path <- file.path("data/mp03", filename)
+
+  if (!file.exists(path)) {
+    result <- download_function()
+    saveRDS(result, path)
+  }
+
+  readRDS(path)
+}
+```
 
 
 ### Task 1: CBSA Population Breakdown
 
 CBSA: Core Based Statistical Area
 
-Population Estimates were obtained from the 2020 - 2024 ACS. The Chinese population was calculated as a percentage of total population to compare communities of different sizes. The Census variable measures people identifying as Chinese (except Taiwanese), alone or in combination with other groups. 
+Population estimates were obtained from the 2020 - 2024 ACS. The Chinese population was calculated as a percentage of total population to compare communities of different sizes. The Census variable measures people identifying as Chinese (except Taiwanese), alone or in combination with other groups. 
 
 ```{r}
 #| label: cbsa-data
@@ -280,7 +282,7 @@ NYC_TRACTS |>
 
 ### Task 3: NYC Neighborhood Boundaries
 
-Even though Census tracts are useful statistically, recognizable neighborhoods make it easier for the readers to understand. I downloaded the NYC's 2020 Neighborhood Tabulation Area shapefile and the function catches the downloaded files localy to avoid repeated downloads. 
+Even though Census tracts are useful statistically, recognizable neighborhoods make it easier for the readers to understand. I downloaded NYC's 2020 Neighborhood Tabulation Area shapefile and the function caches the downloaded files locally to avoid repeated downloads. 
 
 ```{r}
 #| label: nta-boundaries
@@ -392,7 +394,8 @@ tibble(
   ) |>
   fmt_integer(columns = everything())
 ```
-All 262 neighborhood geometries are valid, with no missing values. 
+All 262 neighborhood geometries are valid, with no missing neighborhood names. 
+
 
 ### Task 4: Geographic Alignment
 
@@ -965,7 +968,7 @@ Q1 |>
     source_note = "Source: NYC PLUTO."
   )
 ```
-From this table, it is evident that all 5 census tracts are located in Manhattan, with 3 in the Financial District and 2 in Midtown. This is consistent with Manhattan's role as a major commericial and financial center. 
+From this table, it is evident that all 5 census tracts are located in Manhattan, with 3 in the Financial District and 2 in Midtown. This is consistent with Manhattan's role as a major commercial and financial center. 
 
 ### Q2. Residential Housing Supply
 
@@ -1094,9 +1097,9 @@ Q3 |>
     source_note = "Sources: NYC PLUTO and 2020–2024 ACS."
   )
 ```
-From this chart, the same Census tract ranks the highest under both measures. The results appear unrealistic for conventional residential housing and under further investigation, there was substantial industrial and institutional property space. 
+From this table, the same Census tract ranks the highest under both measures. The results appear unrealistic for conventional residential housing and under further investigation, there was substantial industrial and institutional property space. 
 
-Group quarters or differences in how population and how property data is recorded could potentially explain the unusual results but still haven't confirmed the cause. 
+Group quarters or differences in how population and how property data is recorded could potentially explain the unusual results but requires further research to confirm the cause. 
 
 
 ### Q4. Chinese Communities Across Metropolitan America
@@ -1151,7 +1154,7 @@ Q4 |>
   )
 ```
 
-This table shows that Hawaii and California dominate the top 5 metropolitan areas outside the New York metro area. Honolulu has the highest Chinese population concentration even though New York has a larger Chinese population than Honolulu. This is an interesting observation because from my personal experience, I have always viewed California to have more Chinese Americans but in actuality, NYC has the most. However, because they make up a greater percentage of the total population in Hawaii and California, that can be a contributing factor to why it "feels" bigger. 
+This table shows that the Hawaii and California metropolitan areas dominate the top five metropolitan areas outside the New York metropolitan area. Honolulu has the highest Chinese population concentration even though New York has a larger Chinese population than Honolulu. This is an interesting observation because from my personal experience, I have always viewed California to have more Chinese Americans but in actuality, New York has the most. However, because they make up a greater percentage of the total population in Hawaii and California, that can be a contributing factor to why it "feels" bigger. 
 
 ### Q5. Chinese Communities in San Francisco
 
@@ -1372,7 +1375,7 @@ tibble(
     decimals = 2
   )
 ```
-The estimated national Chinese population is 5,510,873. Approximately 1 in 9 Chinese residents nationally lives in NYC while the broader Metropolitan area accounts for approximately 1 in 6. This goes to further on show that NYC is a major center of the Chinese American population. 
+The estimated national Chinese population is `r scales::comma(us_chinese_total)`. Approximately `r scales::percent(nyc_national_share, accuracy = 0.01)` of Chinese residents nationally live in NYC, which is about 1 in 9, while the broader metropolitan area accounts for approximately 1 in 6. This further demonstrates that NYC is a major center of the Chinese American population.
 
 ### Q7. The Relationship Between Housing and Population
 
@@ -1628,7 +1631,7 @@ ggplot(TRACT_ANALYSIS) +
     )
   )
 ```
-This choropleth map illustrates the population density across NYC Census tracts. Density is calculated by dividing the population by the mapped geographic area. A logarithmic color scale was also used to accomate the large variation in population density. 
+This choropleth map illustrates the population density across NYC Census tracts. Density is calculated by dividing the population by the mapped geographic area. A logarithmic color scale was also used to accommodate the large variation in population density. 
 
 ### Q10. Living in Primarily Commercial Areas
 
@@ -1733,7 +1736,7 @@ Q10_sensitivity |>
     source_note = "Sources: NYC PLUTO and 2020–2024 ACS."
   )
 ```
-The commercial tracts were identified as those where at least 50% of the building floor was commercial. Under this definition, 284 Census tracts qualify and approximately 537,981 people live in these tracts, representing 6.34% of NYC's estimated population. 
+The commercial tracts were identified as those where at least 50% of the building floor area was commercial. Under this definition, 284 Census tracts qualify and approximately 537,981 people live in these tracts, representing 6.34% of NYC's estimated population. 
 
 ## Atlas of American Communities: Beyond Chinatown
 
@@ -1832,6 +1835,7 @@ ggplot() +
 One of the most interesting findings from the national population analysis is the distinction between population size and population concentration. Although the New York metropolitan area has the largest estimated Chinese population of 881,137, Chinese residents represent only 4.45% of its total population. In comparison, Chinese residents represent 12.55% of the San Francisco metropolitan area and 17.34% of the Urban Honolulu metropolitan area.
 
 Growing up in New York, I always perceived Chinese Americans as a relatively small minority population and assumed that California had a larger Chinese population. However, these findings suggest that my perception may have been influenced by differences in population concentration rather than absolute population size. Someone growing up in an area with a higher Chinese population share may have a different experience of cultural representation and belonging.
+
 ### Beyond Manhattan's Chinatown
 
 #### Extra Credit: Linked Interactive Map and Bar Chart
@@ -1987,6 +1991,8 @@ The socioeconomic analysis also demonstrates that Chinese communities are not ne
 Overall, these findings support the idea that New York City’s Chinese American community extends far beyond Manhattan’s Chinatown. I previously viewed the Chinese communities in Manhattan, Queens, and Brooklyn as separate chapters of the same history. However, I now recognize that these communities coexist and remain interconnected through cultural, social, and economic relationships. Although Manhattan’s Chinatown may no longer have the largest Chinese population, it remains personally significant to me as the place where much of this history began.
 
 ## Extra Credit: Additional Census Analysis
+
+To further understand the differences between Chinese American communities in NYC, I incorporated additional Census variables related to household income, overcrowding, and homeownership. The purpose of this analysis is to determine whether neighborhoods with different Chinese population concentrations also differ in their socioeconomic characteristics.
 
 ### Additional Data Acquisition
 
