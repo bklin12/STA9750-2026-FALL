@@ -5,9 +5,7 @@
 
 /.quarto/
 **/*.quarto_ipynb
-
 **/.quarto/*
-.Rproj.user
 data/**
 **/*_cache/*
 *_files/*
@@ -20,8 +18,10 @@ data/**
 **/*json
 **/*rds
 .DS_Store
-.Rhistory
 /.quarto/*
 **/gganim*
 *bspf
 **/*bspf
+data/mp03/
+mp03_backup.txt
+.Renviron
