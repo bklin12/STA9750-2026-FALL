@@ -1,0 +1,1656 @@
+---
+title: "Beyond the Scale: Behavioral Health and Adult Obesity Across NYC Neighborhoods"
+author: "Kristin Lin"
+date: "December 12, 2026"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: true
+    code-summary: "Show R code"
+    code-tools: true
+    code-copy: true
+    embed-resources: true
+execute:
+  echo: true
+  warning: true
+  message: false
+---
+
+# Introduction
+
+Adult obesity varies across New York City neighborhoods, where social, economic, environmental, and behavioral conditions differ. Comparing estimates before and after the COVID-19 pandemic offers an opportunity to examine whether these neighborhood-level relationships have shifted.
+
+
+## Research Question
+
+**Overall:** How have health, behavioral, built-environment, and sociodemographic factors associated with adult obesity across New York City differed before and after the COVID-19 pandemic?
+
+My individual analysis focuses on the behavioral dimension:
+
+**How are smoking and binge drinking associated with adult obesity across New York City neighborhoods, and how did these associations differ between 2019 and 2023?**
+
+## Motivation
+
+Adult obesity is a complex public health issue that cannot be explained solely by individual lifestyle choices. Previous research in New York City found that neighborhood income, food availability, and access to fitness facilities were associated with obesity, even after accounting for individual characteristics (Black et al., 2010). These findings highlight the importance of examining health behaviors within their broader neighborhood context.
+
+Smoking and binge drinking are particularly interesting because their relationships with obesity are not necessarily straightforward. Neighborhoods where these behaviors are more prevalent may also differ in income, demographic composition, and access to health-related resources. An observed association may therefore reflect broader community characteristics rather than a direct relationship between the behaviors and obesity.
+
+The COVID-19 pandemic provides a relevant context for exploring whether these relationships have shifted over time. Using census tract estimates from CDC PLACES, I examine both unadjusted and adjusted behavioral associations across NYC's five boroughs and assess whether these relationships differ between study periods. This analysis complements our group project by exploring behavioral health as one component of the broader neighborhood obesity landscape.
+
+
+# Data and Methodology
+
+## Data Sources
+
+The Centers for Disease Control and Prevention (CDC) PLACES project uses multilevel regression and poststratification to estimate local health prevalence from Behavioral Risk Factor Surveillance System (BRFSS), Census, and American Community Survey data (CDC, 2025b). I use the 2021 and 2025 releases, representing 2019-based and 2023-based estimates, respectively.
+
+The analysis examines three crude prevalence measures:
+
+- **Adult obesity:** Percentage of adults with a body mass index of at least 30.
+- **Current smoking:** Percentage of adults who currently smoke cigarettes.
+- **Binge drinking:** Percentage of adults reporting at least one occasion of consuming five or more drinks for men or four or more drinks for women within the past 30 days.
+
+## Geographic Scope
+
+Each observation represents a census tract in one study period across the Bronx, Brooklyn, Manhattan, Queens, or Staten Island.
+
+## Analytical Approach
+
+I begin with data quality checks, descriptive statistics, and Pearson correlations. Separate multiple linear regression models estimate behavioral associations with obesity while controlling for borough. 
+
+A pooled interaction model tests differences between years, followed by regression diagnostics, a shared-tract sensitivity analysis, and a stratified bootstrap.
+
+# Reproducible Analysis
+
+## Data Acquisition and Cleaning
+
+I retrieve two CDC PLACES datasets through the CDC Open Data API (CDC, 2021, 2025a):
+
+- [2021 release (2019 study period)](https://data.cdc.gov/d/mb5y-ytti)
+- [2025 release (2023 study period)](https://data.cdc.gov/d/yjkw-uj5s)
+
+Using county FIPS codes and a reusable API function ensures consistent selection of NYC tracts and relevant variables without downloading the entire national dataset.
+
+```{r}
+#| label: data-setup
+#| message: false
+#| warning: false
+
+library(tidyverse)
+library(httr2)
+library(broom)
+library(plotly)
+library(gt)
+
+# Define NYC county identifiers and borough names
+nyc_boroughs <- c(
+  "36005" = "Bronx",
+  "36047" = "Brooklyn",
+  "36061" = "Manhattan",
+  "36081" = "Queens",
+  "36085" = "Staten Island"
+)
+
+# Define the variables required for the analysis
+places_fields <- c(
+  "countyfips",
+  "tractfips",
+  "totalpopulation",
+  "obesity_crudeprev",
+  "obesity_crude95ci",
+  "csmoking_crudeprev",
+  "csmoking_crude95ci",
+  "binge_crudeprev",
+  "binge_crude95ci"
+)
+
+# Consistent colors for the two study periods
+year_colors <- c(
+  "2019" = "#487EAE",
+  "2023" = "#CB6075"
+)
+```
+
+
+
+```{r}
+#| label: acquire-data
+
+get_places_data <- function(dataset_id) {
+
+  # Filter at the API level to avoid downloading unnecessary national data.
+  where_clause <- paste0(
+    "countyfips IN ('",
+    paste(names(nyc_boroughs), collapse = "','"),
+    "')"
+  )
+
+  request(
+    paste0(
+      "https://data.cdc.gov/resource/",
+      dataset_id,
+      ".json"
+    )
+  ) |>
+    req_url_query(
+      "$select" = paste(places_fields, collapse = ","),
+      "$where" = where_clause,
+      "$limit" = 10000
+    ) |>
+    req_retry(max_tries = 3) |>
+    req_perform() |>
+    resp_body_json(simplifyVector = TRUE) |>
+    as_tibble()
+}
+
+# Retrieve the two study periods
+behavior_pre_raw <- get_places_data("mb5y-ytti")
+
+behavior_post_raw <- get_places_data("yjkw-uj5s")
+```
+
+I standardize both datasets, retaining tract identifiers as character values and converting prevalence estimates to numeric values. Population counts and CDC confidence intervals are retained for quality assessment. Crude prevalence estimates are used throughout, so differences in age composition may influence the results.
+
+
+```{r}
+#| label: clean-data
+
+clean_behavior <- function(data, study_year) {
+
+  # Standardize both releases while preserving geographic identifiers.
+  data |>
+    transmute(
+      year = study_year,
+      tract = as.character(tractfips),
+      borough = factor(
+        unname(nyc_boroughs[as.character(countyfips)]),
+        levels = unname(nyc_boroughs)
+      ),
+      population = as.numeric(totalpopulation),
+      obesity = as.numeric(obesity_crudeprev),
+      obesity_ci = obesity_crude95ci,
+      smoking = as.numeric(csmoking_crudeprev),
+      smoking_ci = csmoking_crude95ci,
+      drinking = as.numeric(binge_crudeprev),
+      drinking_ci = binge_crude95ci
+    )
+}
+
+behavior_data <- bind_rows(
+  clean_behavior(behavior_pre_raw, 2019),
+  clean_behavior(behavior_post_raw, 2023)
+)
+```
+
+Because census tract boundaries changed between releases, I treat the datasets as separate cross sections rather than a longitudinal panel. A common summary function calculates means and Pearson correlations by year and borough.
+```{r}
+#| label: summarize-data
+
+summarize_behavior <- function(data) {
+
+  data |>
+    summarise(
+      observations = n(),
+      avg_obesity = mean(obesity, na.rm = TRUE),
+      avg_smoking = mean(smoking, na.rm = TRUE),
+      avg_drinking = mean(drinking, na.rm = TRUE),
+      smoking_cor = cor(
+        smoking,
+        obesity,
+        use = "complete.obs"
+      ),
+      drinking_cor = cor(
+        drinking,
+        obesity,
+        use = "complete.obs"
+      ),
+      .groups = "drop"
+    )
+}
+
+behavior_summary <- behavior_data |>
+  group_by(year) |>
+  summarize_behavior()
+
+borough_summary <- behavior_data |>
+  group_by(year, borough) |>
+  summarize_behavior()
+```
+
+
+## Data Quality Assessment
+
+I assess two dimensions of data quality: recording quality and sampling quality. Recording quality concerns whether observations contain missing, duplicated, or invalid values. Sampling quality concerns whether the geographic coverage and composition of the datasets are sufficiently comparable across study periods.
+
+### Recording Quality
+
+I check for duplicate tract identifiers within each study year, missing values, and prevalence estimates outside the valid 0–100% range.
+
+```{r}
+#| label: recording-quality
+
+behavior_variables <- c(
+  "obesity",
+  "smoking",
+  "drinking"
+)
+
+quality_summary <- behavior_data |>
+  group_by(year) |>
+  summarise(
+    observations = n(),
+    unique_tracts = n_distinct(tract),
+    duplicate_tracts = n() - n_distinct(tract),
+    missing_borough = sum(is.na(borough)),
+    missing_tract = sum(is.na(tract)),
+    missing_obesity = sum(is.na(obesity)),
+    missing_smoking = sum(is.na(smoking)),
+    missing_drinking = sum(is.na(drinking)),
+    .groups = "drop"
+  )
+
+quality_summary |>
+  pivot_longer(
+    cols = -year,
+    names_to = "check",
+    values_to = "result"
+  ) |>
+  pivot_wider(
+    names_from = year,
+    values_from = result
+  ) |>
+  mutate(
+    check = str_to_sentence(
+      str_replace_all(check, "_", " ")
+    )
+  ) |>
+  knitr::kable(
+    col.names = c("Quality check", "2019", "2023"),
+    caption = "Recording quality assessment by study year"
+  )
+```
+
+The validation checks ensure that the dataset meets the structural requirements. If any condition fails, the code stops.
+
+```{r}
+#| label: validate-data
+# Stop execution if the data fail essential quality checks.
+stopifnot(
+  n_distinct(behavior_data$borough) == 5,
+  !anyNA(
+    behavior_data |>
+      select(year, tract, borough, all_of(behavior_variables))
+  ),
+  !anyDuplicated(behavior_data[c("year", "tract")]),
+  all(
+    vapply(
+      behavior_data[behavior_variables],
+      function(x) all(is.finite(x) & x >= 0 & x <= 100),
+      logical(1)
+    )
+  )
+)
+```
+
+The combined dataset contains 4,348 tract-year observations, with 2,117 in 2019 and 2,231 in 2023. There are no duplicate tract-year identifiers or missing values in the primary analytical variables, and all prevalence estimates fall within their expected ranges.
+
+### Distributional Assessment
+
+Extreme values can influence correlations and regression estimates. I examine each measure's distribution using summary statistics and the 1.5-times-interquartile-range (IQR) rule.
+
+```{r}
+#| label: distribution-quality
+
+distribution_summary <- behavior_data |>
+  pivot_longer(
+    cols = all_of(behavior_variables),
+    names_to = "measure",
+    values_to = "prevalence"
+  ) |>
+  group_by(year, measure) |>
+  summarise(
+    minimum = min(prevalence),
+    median = median(prevalence),
+    maximum = max(prevalence),
+    iqr = IQR(prevalence),
+    # Flag extreme values for review rather than automatically removing them.
+    potential_outliers = sum(
+      prevalence < quantile(prevalence, 0.25) -
+        1.5 * IQR(prevalence) |
+      prevalence > quantile(prevalence, 0.75) +
+        1.5 * IQR(prevalence)
+    ),
+    .groups = "drop"
+  )
+
+distribution_summary |>
+  mutate(
+    measure = recode(
+      measure,
+      obesity = "Adult obesity",
+      smoking = "Current smoking",
+      drinking = "Binge drinking"
+    )
+  ) |>
+  knitr::kable(
+    digits = 2,
+    col.names = c(
+      "Year",
+      "Measure",
+      "Minimum (%)",
+      "Median (%)",
+      "Maximum (%)",
+      "IQR",
+      "Potential outliers"
+    ),
+    caption = "Distributional characteristics of prevalence estimates"
+  )
+```
+
+Binge drinking had 131 potential outliers in 2019 and 35 in 2023, despite a wider interquartile range (3.9 to 5.1 percentage points). Smoking outliers increased from 29 to 49, while obesity had relatively few in either year. I retain these observations because unusual values are not necessarily recording errors and all estimates fall within valid ranges.
+
+### Geographic Coverage and Sampling Quality
+
+I compare tract counts and borough representation to assess geographic comparability.
+
+```{r}
+#| label: geographic-coverage
+
+coverage_summary <- behavior_data |>
+  count(year, borough, name = "tracts") |>
+  group_by(year) |>
+  mutate(
+    sample_share = 100 * tracts / sum(tracts)
+  ) |>
+  ungroup() |>
+  pivot_wider(
+    names_from = year,
+    values_from = c(tracts, sample_share)
+  ) |>
+  mutate(
+    tract_difference = tracts_2023 - tracts_2019,
+    share_difference = sample_share_2023 -
+      sample_share_2019
+  )
+
+coverage_summary |>
+  select(
+    borough,
+    tracts_2019,
+    tracts_2023,
+    tract_difference,
+    sample_share_2019,
+    sample_share_2023,
+    share_difference
+  ) |>
+  knitr::kable(
+    digits = 2,
+    col.names = c(
+      "Borough",
+      "2019 tracts",
+      "2023 tracts",
+      "Difference",
+      "2019 share (%)",
+      "2023 share (%)",
+      "Share change (pp)"
+    ),
+    caption = "Geographic coverage and sample composition"
+  )
+```
+
+
+The later release includes 114 additional tracts, but borough representation remains stable. Brooklyn had the largest shift in sample share (−0.60 percentage points); all other changes were below 0.36 points. Major shifts in borough representation are therefore unlikely to fully explain the citywide differences.
+
+```{r}
+#| label: tract-overlap
+
+tracts_2019 <- behavior_data |>
+  filter(year == 2019) |>
+  pull(tract) |>
+  unique()
+
+tracts_2023 <- behavior_data |>
+  filter(year == 2023) |>
+  pull(tract) |>
+  unique()
+
+shared_tracts <- intersect(
+  tracts_2019,
+  tracts_2023
+)
+
+tract_overlap <- tibble(
+  category = c(
+    "Identifiers present in both releases",
+    "Identifiers exclusive to 2019",
+    "Identifiers exclusive to 2023"
+  ),
+  observations = c(
+    length(shared_tracts),
+    length(setdiff(tracts_2019, tracts_2023)),
+    length(setdiff(tracts_2023, tracts_2019))
+  )
+)
+
+tract_overlap |>
+  knitr::kable(
+    col.names = c("Tract identifier coverage", "Count"),
+    caption = "Overlap in census tract identifiers across releases"
+  )
+```
+
+The releases share 1,980 tract identifiers, covering 93.5% of the 2019 sample and 88.7% of the 2023 sample. Matching identifiers do not guarantee unchanged boundaries or populations.
+
+### Independent Geographic Validation
+
+I cross-check CDC tract identifiers against the U.S. Census Bureau Gazetteer Files to independently assess geographic validity and coverage (U.S. Census Bureau, 2019, 2023).
+
+```{r}
+#| label: independent-geographic-validation
+
+get_census_tracts <- function(study_year) {
+
+  census_url <- paste0(
+    "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/",
+    study_year,
+    "_Gazetteer/",
+    study_year,
+    "_Gaz_tracts_national.zip"
+  )
+
+  zip_path <- tempfile(fileext = ".zip")
+  extract_path <- tempfile()
+
+  dir.create(extract_path)
+
+  download.file(
+    census_url,
+    destfile = zip_path,
+    mode = "wb",
+    quiet = TRUE
+  )
+
+  extracted_files <- unzip(
+    zip_path,
+    exdir = extract_path
+  )
+
+  census_data <- readr::read_tsv(
+    extracted_files[1],
+    col_types = readr::cols(
+      .default = readr::col_character()
+    ),
+    show_col_types = FALSE
+  )
+
+  census_data |>
+    rename_with(str_trim) |>
+    transmute(
+      year = study_year,
+      tract = str_trim(GEOID)
+    ) |>
+    filter(
+      substr(tract, 1, 5) %in% names(nyc_boroughs)
+    ) |>
+    distinct()
+}
+
+census_reference <- bind_rows(
+  get_census_tracts(2019),
+  get_census_tracts(2023)
+)
+
+geographic_validation <- map_dfr(
+  c(2019, 2023),
+  function(study_year) {
+
+    cdc_ids <- behavior_data |>
+      filter(year == study_year) |>
+      pull(tract) |>
+      unique()
+
+    census_ids <- census_reference |>
+      filter(year == study_year) |>
+      pull(tract) |>
+      unique()
+
+    # Use independent Census records to verify CDC tract coverage.
+    matched_ids <- intersect(cdc_ids, census_ids)
+
+    tibble(
+      year = study_year,
+      cdc_tracts = length(cdc_ids),
+      census_tracts = length(census_ids),
+      matched_tracts = length(matched_ids),
+      unmatched_cdc = length(setdiff(cdc_ids, census_ids)),
+      unmatched_census = length(setdiff(census_ids, cdc_ids)),
+      match_rate = 100 * length(matched_ids) / length(cdc_ids),
+      coverage_rate = 100 * length(matched_ids) / length(census_ids)
+    )
+  }
+)
+
+geographic_validation |>
+  knitr::kable(
+    digits = 2,
+    col.names = c(
+      "Year",
+      "CDC tracts",
+      "Census tracts",
+      "Matched tracts",
+      "CDC only",
+      "Census only",
+      "CDC match (%)",
+      "Census coverage (%)"
+    ),
+    caption = "Independent validation against Census geographic records"
+  )
+```
+
+Every CDC tract identifier matches its corresponding Census reference file. Although the later release contains more observations, geographic coverage decreased from 97.7% to 95.9%, with Census-only tracts increasing from 50 to 96. The reasons for these exclusions are uncertain. This demonstrates why observation counts alone are insufficient to assess geographic coverage. The cross-check validates identifiers, not health estimates or the representativeness of excluded tracts.
+
+
+### Measurement Uncertainty
+
+I check whether CDC confidence intervals are available for each prevalence measure.
+
+```{r}
+#| label: confidence-interval-availability
+
+behavior_data |>
+  group_by(year) |>
+  summarise(
+    missing_obesity_ci = sum(
+      is.na(obesity_ci) | obesity_ci == ""
+    ),
+    missing_smoking_ci = sum(
+      is.na(smoking_ci) | smoking_ci == ""
+    ),
+    missing_drinking_ci = sum(
+      is.na(drinking_ci) | drinking_ci == ""
+    ),
+    .groups = "drop"
+  ) |>
+  knitr::kable(
+    col.names = c(
+      "Year",
+      "Missing obesity CIs",
+      "Missing smoking CIs",
+      "Missing drinking CIs"
+    ),
+    caption = "Availability of CDC confidence intervals"
+  )
+```
+
+The regression models use the reported prevalence estimates directly, without incorporating their underlying estimation uncertainty.
+
+## Descriptive Statistics
+
+To establish a baseline for the analysis, I compare average prevalence across the two study periods. Each tract receives equal weight, so these statistics describe the average census tract rather than the average NYC resident.
+
+```{r}
+#| label: descriptive-statistics
+
+descriptive_table <- behavior_summary |>
+  select(
+    year,
+    avg_obesity,
+    avg_smoking,
+    avg_drinking
+  ) |>
+  pivot_longer(
+    cols = -year,
+    names_to = "measure",
+    values_to = "prevalence"
+  ) |>
+  pivot_wider(
+    names_from = year,
+    names_prefix = "year_",
+    values_from = prevalence
+  ) |>
+  mutate(
+    difference = year_2023 - year_2019,
+    measure = recode(
+      measure,
+      avg_obesity = "Adult obesity",
+      avg_smoking = "Current smoking",
+      avg_drinking = "Binge drinking"
+    )
+  )
+
+descriptive_table |>
+  gt() |>
+  tab_header(
+    title = "Average Tract-Level Prevalence Across NYC",
+    subtitle = "Comparison of 2019- and 2023-based estimates"
+  ) |>
+  cols_label(
+    measure = "Health indicator",
+    year_2019 = "2019",
+    year_2023 = "2023",
+    difference = "Change (pp)"
+  ) |>
+  fmt_number(
+    columns = c(year_2019, year_2023),
+    decimals = 1,
+    pattern = "{x}%"
+  ) |>
+  fmt_number(
+    columns = difference,
+    decimals = 1
+  ) |>
+  tab_spanner(
+    label = "Average prevalence",
+    columns = c(year_2019, year_2023)
+  ) |>
+  tab_style(
+    style = cell_text(
+      color = "#487EAE",
+      weight = "bold"
+    ),
+    locations = cells_column_labels(
+      columns = year_2019
+    )
+  ) |>
+  tab_style(
+    style = cell_text(
+      color = "#CB6075",
+      weight = "bold"
+    ),
+    locations = cells_column_labels(
+      columns = year_2023
+    )
+  ) |>
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(
+      columns = difference
+    )
+  ) |>
+  tab_source_note(
+    source_note = "Source: CDC PLACES. Unweighted census tract averages. pp = percentage points."
+  ) |>
+  opt_row_striping() |>
+  tab_options(
+    table.width = pct(100),
+    table.font.size = px(14)
+  )
+```
+
+Average obesity prevalence was lower in the later release, falling from 26.3% to 25.5%. Smoking and binge drinking also had lower average estimates.
+
+Because CDC PLACES estimates are model-based and the geographic units are not fully comparable across releases, these differences should not be interpreted as direct measurements of population-level changes over time.
+
+## Exploratory Data Analysis and Visualizations
+
+### Differences in Prevalence Across the Two Releases
+
+
+```{r}
+#| label: fig-prevalence
+#| fig-cap: "Average tract-level prevalence of obesity, smoking, and binge drinking across NYC."
+#| fig-width: 9
+#| fig-height: 5
+
+prevalence_plot_data <- behavior_summary |>
+  select(
+    year,
+    avg_obesity,
+    avg_smoking,
+    avg_drinking
+  ) |>
+  pivot_longer(
+    cols = -year,
+    names_to = "measure",
+    values_to = "prevalence"
+  ) |>
+  mutate(
+    year = factor(year),
+    measure = factor(
+      measure,
+      levels = c(
+        "avg_obesity",
+        "avg_smoking",
+        "avg_drinking"
+      ),
+      labels = c(
+        "Adult obesity",
+        "Current smoking",
+        "Binge drinking"
+      )
+    )
+  )
+
+ggplot(
+  prevalence_plot_data,
+  aes(x = measure, y = prevalence, fill = year)
+) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = sprintf("%.1f%%", prevalence)),
+    position = position_dodge(width = 0.8),
+    vjust = -0.5,
+    size = 3.8
+  ) +
+  scale_fill_manual(values = year_colors) +
+  scale_y_continuous(
+    limits = c(0, 32),
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Behavioral Health and Obesity Across NYC",
+    subtitle = "Comparison of 2019- and 2023-based estimates",
+    x = NULL,
+    y = "Average tract-level prevalence",
+    fill = "Study year",
+    caption = "Source: CDC PLACES | Unweighted census tract averages"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "top",
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+Smoking showed the largest decline (2.9 percentage points), followed by binge drinking (1.3) and obesity (0.8). However, changes in average prevalence do not tell us whether these behaviors have become more or less closely associated with obesity. To explore this question, I next examine how the indicators vary together across tracts.
+
+### Relationships Between Behavioral Indicators and Obesity
+
+Pearson correlations provide an initial measure of the direction and strength of these linear relationships.
+
+```{r}
+#| label: correlation-table
+
+behavior_summary |>
+  select(year, smoking_cor, drinking_cor) |>
+  knitr::kable(
+    digits = 3,
+    col.names = c(
+      "Study year",
+      "Smoking and obesity",
+      "Binge drinking and obesity"
+    ),
+    caption = "Pearson correlations between behavioral indicators and obesity"
+  )
+```
+
+Smoking was strongly and positively correlated with obesity in both years (0.746 and 0.713). Binge drinking showed the opposite pattern, with correlations of −0.404 and −0.482. The scatterplots below show how these relationships appear across individual tracts.
+
+```{r}
+#| label: fig-behavior-obesity
+#| fig-cap: "Unadjusted relationships between behavioral health indicators and adult obesity."
+#| fig-width: 10
+#| fig-height: 7
+
+behavior_long <- behavior_data |>
+  select(year, tract, borough, obesity, smoking, drinking) |>
+  pivot_longer(
+    cols = c(smoking, drinking),
+    names_to = "behavior",
+    values_to = "prevalence"
+  ) |>
+  mutate(
+    year = factor(year),
+    behavior = factor(
+      behavior,
+      levels = c("smoking", "drinking"),
+      labels = c("Current smoking", "Binge drinking")
+    )
+  )
+
+ggplot(
+  behavior_long,
+  aes(
+    x = prevalence,
+    y = obesity,
+    color = year
+  )
+) +
+  geom_point(
+    alpha = 0.25,
+    size = 1.2
+  ) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = TRUE,
+    linewidth = 1
+  ) +
+  facet_grid(year ~ behavior) +
+  scale_color_manual(values = year_colors) +
+  scale_x_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Behavioral Indicators and Adult Obesity",
+    subtitle = "Each point represents one census tract",
+    x = "Behavioral prevalence",
+    y = "Adult obesity prevalence",
+    caption = "Source: CDC PLACES | Lines represent unadjusted linear fits"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "none",
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+The scatterplots reveal two contrasting patterns: tracts with higher smoking prevalence generally have higher obesity prevalence, whereas those with higher binge drinking prevalence tend to have lower obesity prevalence. The latter pattern is particularly interesting because it may reflect neighborhood socioeconomic or demographic differences rather than a protective relationship. This motivates a closer look at geographic variation before adjusting for other variables.
+
+### Interactive Exploration of Census Tract Patterns
+
+Hover over points to view tract identifiers and prevalence estimates, select boroughs through the legend, or zoom in to explore local patterns.
+
+```{r}
+#| label: fig-interactive-behavior
+#| fig-cap: "Interactive exploration of behavioral indicators and obesity by census tract."
+#| fig-width: 10
+#| fig-height: 7
+#| out-width: "100%"
+
+borough_colors <- c(
+  "Bronx" = "#487EAE",
+  "Brooklyn" = "#CB6075",
+  "Manhattan" = "#59A14F",
+  "Queens" = "#F28E2B",
+  "Staten Island" = "#9467BD"
+)
+
+interactive_data <- behavior_long |>
+  mutate(
+    hover_text = paste0(
+      "Census tract: ", tract,
+      "<br>Borough: ", borough,
+      "<br>Study year: ", year,
+      "<br>", behavior, ": ",
+      sprintf("%.1f%%", prevalence),
+      "<br>Adult obesity: ",
+      sprintf("%.1f%%", obesity)
+    )
+  )
+
+interactive_plot <- ggplot(
+  interactive_data,
+  aes(
+    x = prevalence,
+    y = obesity,
+    color = borough,
+    text = hover_text
+  )
+) +
+  geom_point(
+    alpha = 0.45,
+    size = 1.5
+  ) +
+  facet_grid(year ~ behavior) +
+  scale_color_manual(values = borough_colors) +
+  scale_x_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    x = "Behavioral prevalence",
+    y = "Adult obesity prevalence",
+    color = "Borough"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold")
+  )
+
+plotly::ggplotly(
+  interactive_plot,
+  tooltip = "text",
+  height = 650
+) |>
+  plotly::layout(
+    autosize = TRUE,
+    margin = list(
+      l = 80,
+      r = 40,
+      t = 40,
+      b = 120
+    ),
+    legend = list(
+      orientation = "h",
+      x = 0.5,
+      xanchor = "center",
+      y = -0.15
+    )
+  ) |>
+  plotly::config(
+    displaylogo = FALSE,
+    scrollZoom = TRUE,
+    responsive = TRUE
+  )
+```
+
+
+### Differences Across Boroughs
+
+Citywide correlations may conceal geographic variation, so I calculate separate correlations for each borough and year.
+
+```{r}
+#| label: fig-borough-correlations
+#| fig-cap: "Borough-level correlations between behavioral indicators and adult obesity."
+#| fig-width: 10
+#| fig-height: 6
+
+borough_plot_data <- borough_summary |>
+  select(
+    year,
+    borough,
+    smoking_cor,
+    drinking_cor
+  ) |>
+  pivot_longer(
+    cols = c(smoking_cor, drinking_cor),
+    names_to = "behavior",
+    values_to = "correlation"
+  ) |>
+  mutate(
+    year = factor(year),
+    behavior = factor(
+      behavior,
+      levels = c("smoking_cor", "drinking_cor"),
+      labels = c("Current smoking", "Binge drinking")
+    ),
+    borough = factor(
+      borough,
+      levels = rev(unname(nyc_boroughs))
+    )
+  )
+
+ggplot(
+  borough_plot_data,
+  aes(
+    x = correlation,
+    y = borough,
+    fill = year
+  )
+) +
+  geom_vline(
+    xintercept = 0,
+    color = "gray40",
+    linewidth = 0.5
+  ) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7
+  ) +
+  facet_wrap(~ behavior, nrow = 1) +
+  scale_fill_manual(values = year_colors) +
+  scale_x_continuous(
+    limits = c(-1, 1),
+    breaks = seq(-1, 1, by = 0.5)
+  ) +
+  labs(
+    title = "Behavioral Associations Across NYC Boroughs",
+    subtitle = "Pearson correlations by borough and study year",
+    x = "Correlation with adult obesity",
+    y = NULL,
+    fill = "Study year",
+    caption = "Source: CDC PLACES | Negative and positive values indicate direction"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "top",
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+Smoking was positively associated with obesity across all five boroughs. Binge drinking varied more geographically, with Queens showing a near-zero correlation in both years. This contrast with the citywide pattern motivates including borough in the regression models.
+
+
+# Regression Analysis
+
+## Model Specification
+
+To determine whether the unadjusted relationships persist after accounting for geography and the other behavioral indicator, I fit separate multiple linear regression models for 2019 and 2023.
+
+$$
+Obesity_i = \beta_0 +
+\beta_1 Smoking_i +
+\beta_2 Drinking_i +
+\sum_{b=1}^{4}\gamma_b Borough_{ib} +
+\epsilon_i
+$$
+
+Adult obesity prevalence is the dependent variable, with smoking, binge drinking, and borough as explanatory variables. The Bronx serves as the reference borough, allowing the model to account for average differences between the Bronx and each of the other four boroughs. Each behavioral coefficient represents the estimated percentage-point difference in obesity associated with a one-percentage-point difference in that behavior, holding the other included variables constant.
+
+## Estimation and Results
+
+```{r}
+#| label: estimate-models
+# Apply the same model specification to both study periods for comparability.
+fit_behavior_model <- function(data) {
+  lm(
+    obesity ~ smoking + drinking + borough,
+    data = data
+  )
+}
+
+model_2019 <- behavior_data |>
+  filter(year == 2019) |>
+  fit_behavior_model()
+
+model_2023 <- behavior_data |>
+  filter(year == 2023) |>
+  fit_behavior_model()
+
+regression_results <- bind_rows(
+  tidy(model_2019, conf.int = TRUE) |>
+    mutate(year = 2019),
+  tidy(model_2023, conf.int = TRUE) |>
+    mutate(year = 2023)
+)
+```
+
+The table reports the behavioral coefficients; both models include borough controls.
+
+```{r}
+#| label: regression-table
+
+behavior_coefficients <- regression_results |>
+  filter(term %in% c("smoking", "drinking")) |>
+  mutate(
+    behavior = recode(
+      term,
+      smoking = "Current smoking",
+      drinking = "Binge drinking"
+    )
+  )
+
+behavior_coefficients |>
+  select(
+    year,
+    behavior,
+    estimate,
+    std.error,
+    conf.low,
+    conf.high,
+    p.value
+  ) |>
+  mutate(
+    year = as.character(year),
+    p.value = format.pval(
+      p.value,
+      digits = 3,
+      eps = 0.001
+    )
+  ) |>
+  gt(groupname_col = "year") |>
+  tab_header(
+    title = "Adjusted Behavioral Associations with Adult Obesity",
+    subtitle = "Multiple linear regression by study year"
+  ) |>
+  cols_label(
+    behavior = "Behavior",
+    estimate = "Coefficient",
+    std.error = "Std. error",
+    conf.low = "Lower",
+    conf.high = "Upper",
+    p.value = "P-value"
+  ) |>
+  tab_spanner(
+    label = "95% Confidence Interval",
+    columns = c(conf.low, conf.high)
+  ) |>
+  fmt_number(
+    columns = c(
+      estimate,
+      std.error,
+      conf.low,
+      conf.high
+    ),
+    decimals = 3
+  ) |>
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(columns = estimate)
+  ) |>
+  tab_style(
+    style = cell_text(
+      color = "#487EAE",
+      weight = "bold"
+    ),
+    locations = cells_row_groups(groups = "2019")
+  ) |>
+  tab_style(
+    style = cell_text(
+      color = "#CB6075",
+      weight = "bold"
+    ),
+    locations = cells_row_groups(groups = "2023")
+  ) |>
+  tab_source_note(
+    source_note = "Both models control for borough and the other behavioral indicator. Confidence intervals are conventional OLS intervals."
+  ) |>
+  opt_row_striping() |>
+  tab_options(
+    table.width = pct(100),
+    table.font.size = px(14)
+  )
+```
+
+After adjustment, a one-percentage-point higher smoking prevalence was associated with 0.910 percentage points higher obesity prevalence in 2019 and 0.969 in 2023. Both associations were statistically significant.
+
+Binge drinking showed a different pattern. Its adjusted coefficient shifted from −0.154 in 2019 (p < 0.001) to 0.040 in 2023 (p = 0.175). The contrast between the negative unadjusted correlations and the adjusted coefficients suggests that the unadjusted correlations may partly reflect smoking prevalence or geographic differences.
+
+## Visualizing Adjusted Associations
+
+```{r}
+#| label: fig-regression-coefficients
+#| fig-cap: "Adjusted regression coefficients and conventional 95% confidence intervals."
+#| fig-width: 9
+#| fig-height: 4.5
+
+coefficient_plot_data <- behavior_coefficients |>
+  mutate(
+    year = factor(year),
+    behavior = factor(
+      behavior,
+      levels = c(
+        "Binge drinking",
+        "Current smoking"
+      )
+    )
+  )
+
+ggplot(
+  coefficient_plot_data,
+  aes(
+    x = estimate,
+    y = behavior,
+    color = year
+  )
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "gray50"
+  ) +
+  geom_errorbar(
+    aes(
+      xmin = conf.low,
+      xmax = conf.high
+    ),
+    orientation = "y",
+    width = 0.15,
+    linewidth = 0.9,
+    position = position_dodge(width = 0.5)
+  ) +
+  geom_point(
+    size = 3,
+    position = position_dodge(width = 0.5)
+  ) +
+  scale_color_manual(values = year_colors) +
+  labs(
+    title = "Adjusted Behavioral Associations with Obesity",
+    subtitle = "Separate regression models for 2019 and 2023",
+    x = "Estimated coefficient (percentage points)",
+    y = NULL,
+    color = "Study year",
+    caption = "Models adjust for the other behavioral indicator and borough."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "top",
+    panel.grid.minor = element_blank(),
+    panel.grid.major.y = element_blank(),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+The coefficient plot shows the contrast between the consistently positive smoking association and the much smaller binge drinking coefficients. The 2023 binge drinking confidence interval includes zero. The plot also illustrates why the direction of a point estimate should not be interpreted without considering its uncertainty. 
+
+In this case, the 2023 estimate is compatible with both a small negative and a small positive association.
+
+## Model Fit
+
+```{r}
+#| label: model-fit
+
+model_fit <- bind_rows(
+  glance(model_2019) |>
+    mutate(year = 2019),
+  glance(model_2023) |>
+    mutate(year = 2023)
+)
+
+model_fit |>
+  select(
+    year,
+    nobs,
+    r.squared,
+    adj.r.squared,
+    sigma
+  ) |>
+  knitr::kable(
+    digits = 3,
+    col.names = c(
+      "Year",
+      "Observations",
+      "R-squared",
+      "Adjusted R-squared",
+      "Residual std. error"
+    ),
+    caption = "Regression model fit by study year"
+  )
+```
+
+Together, smoking, binge drinking, and borough explain 63.1% of the observed variation in obesity in 2019 and 71.0% in 2023. The higher R-squared indicates better in-sample fit, not greater causal importance.
+
+## Testing Differences Between Study Periods
+
+A significant coefficient in one year and a nonsignificant coefficient in another do not necessarily imply a significant difference between years. I therefore fit a pooled model with interactions between year and each explanatory variable, allowing both behavioral and borough coefficients to vary across periods.
+
+```{r}
+#| label: interaction-model
+# Allow behavioral associations and borough effects to vary by year.
+interaction_model <- lm(
+  obesity ~ factor(year) *
+    (smoking + drinking + borough),
+  data = behavior_data
+)
+
+interaction_results <- tidy(
+  interaction_model,
+  conf.int = TRUE
+) |>
+  filter(
+    term %in% c(
+      "factor(year)2023:smoking",
+      "factor(year)2023:drinking"
+    )
+  ) |>
+  mutate(
+    behavior = recode(
+      term,
+      "factor(year)2023:smoking" = "Current smoking",
+      "factor(year)2023:drinking" = "Binge drinking"
+    )
+  )
+
+interaction_results |>
+  select(
+    behavior,
+    estimate,
+    conf.low,
+    conf.high,
+    p.value
+  ) |>
+  mutate(
+    significant = p.value < 0.05,
+    p.value = format.pval(
+      p.value,
+      digits = 3,
+      eps = 0.001
+    )
+  ) |>
+  gt() |>
+  tab_header(
+    title = "Changes in Adjusted Behavioral Associations",
+    subtitle = "Estimated coefficient differences: 2023 minus 2019"
+  ) |>
+  cols_label(
+    behavior = "Behavior",
+    estimate = "Coefficient difference",
+    conf.low = "Lower",
+    conf.high = "Upper",
+    p.value = "P-value"
+  ) |>
+  tab_spanner(
+    label = "95% Confidence Interval",
+    columns = c(conf.low, conf.high)
+  ) |>
+  fmt_number(
+    columns = c(estimate, conf.low, conf.high),
+    decimals = 3
+  ) |>
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(columns = estimate)
+  ) |>
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(
+      columns = p.value,
+      rows = significant
+    )
+  ) |>
+  cols_hide(columns = significant) |>
+  tab_source_note(
+    source_note = "Bold p-values indicate statistical significance at the 5% level under conventional OLS inference."
+  ) |>
+  opt_row_striping() |>
+  tab_options(
+    table.width = pct(100),
+    table.font.size = px(14)
+  )
+```
+
+The smoking coefficient increased by 0.059, but the difference was not statistically significant (p = 0.095). There is insufficient evidence that the adjusted smoking association changed.
+
+The binge drinking coefficient increased by 0.195 (95% CI: 0.107 to 0.283; p < 0.001). This indicates a shift toward a more positive adjusted association under conventional regression inference, without establishing a positive association in 2023 itself.
+
+## Model Diagnostics
+
+I examine residual-versus-fitted and normal Q-Q plots to assess the assumptions behind conventional regression inference.
+
+```{r}
+#| label: fig-model-diagnostics
+#| fig-cap: "Residual and normal Q-Q diagnostics for the 2019 and 2023 regression models."
+#| fig-width: 10
+#| fig-height: 8
+
+old_par <- par(mfrow = c(2, 2))
+
+plot(
+  model_2019,
+  which = 1,
+  caption = "Residuals vs Fitted",
+  sub.caption = "2019",
+  col = "#487EAE",
+  pch = 16,
+  cex = 0.5
+)
+
+plot(
+  model_2023,
+  which = 1,
+  caption = "Residuals vs Fitted",
+  sub.caption = "2023",
+  col = "#CB6075",
+  pch = 16,
+  cex = 0.5
+)
+
+plot(
+  model_2019,
+  which = 2,
+  caption = "Normal Q-Q",
+  sub.caption = "2019",
+  col = "#487EAE",
+  pch = 16,
+  cex = 0.5
+)
+
+plot(
+  model_2023,
+  which = 2,
+  caption = "Normal Q-Q",
+  sub.caption = "2023",
+  col = "#CB6075",
+  pch = 16,
+  cex = 0.5
+)
+
+par(old_par)
+```
+
+Both models show nonconstant residual variance, particularly at intermediate fitted values, and some departures from linearity. The Q-Q plots follow the reference line near the center but deviate in the tails, especially for large negative residuals. These patterns warrant caution when interpreting conventional confidence intervals and motivate the bootstrap assessment.
+
+## Sensitivity Analysis: Shared Census Tract Identifiers
+
+To assess whether differences in geographic coverage influence the findings, I re-estimate the interaction model using only the 1,980 tract identifiers shared across releases.
+
+```{r}
+#| label: shared-tract-sensitivity
+
+shared_tract_data <- behavior_data |>
+  filter(tract %in% shared_tracts)
+
+shared_tract_model <- lm(
+  obesity ~ factor(year) *
+    (smoking + drinking + borough),
+  data = shared_tract_data
+)
+
+shared_tract_results <- tidy(
+  shared_tract_model,
+  conf.int = TRUE
+) |>
+  filter(
+    term %in% c(
+      "factor(year)2023:smoking",
+      "factor(year)2023:drinking"
+    )
+  ) |>
+  mutate(
+    behavior = recode(
+      term,
+      "factor(year)2023:smoking" = "Current smoking",
+      "factor(year)2023:drinking" = "Binge drinking"
+    )
+  )
+
+sensitivity_results <- bind_rows(
+  interaction_results |>
+    mutate(sample = "Full dataset"),
+  shared_tract_results |>
+    mutate(sample = "Shared tract identifiers")
+)
+
+sensitivity_results |>
+  select(
+    sample,
+    behavior,
+    estimate,
+    conf.low,
+    conf.high,
+    p.value
+  ) |>
+  mutate(
+    p.value = format.pval(
+      p.value,
+      digits = 3,
+      eps = 0.001
+    )
+  ) |>
+  knitr::kable(
+    digits = 3,
+    col.names = c(
+      "Analytical sample",
+      "Behavior",
+      "Coefficient difference",
+      "95% CI lower",
+      "95% CI upper",
+      "P-value"
+    ),
+    caption = "Sensitivity of interaction estimates to geographic coverage"
+  )
+```
+
+Restricting the sample produces similar results. The smoking coefficient difference increases from 0.059 to 0.069 but remains nonsignificant (p = 0.065). The binge drinking difference increases slightly from 0.195 to 0.201 and remains significant.
+
+These findings suggest that differences in geographic coverage are unlikely to drive the main results. However, the restricted sample serves as a sensitivity check rather than a direct analysis of changes within individual neighborhoods.
+
+## Bootstrap Assessment of Coefficient Differences
+
+I conduct 2,000 stratified nonparametric bootstrap replications, sampling tracts with replacement within each year and borough to preserve stratum sizes. For each replication, I refit the interaction model and record both coefficient differences. The 2.5th and 97.5th percentiles of these estimates form the bootstrap confidence intervals.
+
+```{r}
+#| label: bootstrap-analysis
+
+set.seed(9750)
+
+bootstrap_iterations <- 2000
+
+bootstrap_once <- function(data) {
+
+  # Resample within year and borough to preserve stratum sizes.
+  bootstrap_data <- data |>
+    group_by(year, borough) |>
+    slice_sample(
+      prop = 1,
+      replace = TRUE
+    ) |>
+    ungroup()
+
+  bootstrap_model <- lm(
+    obesity ~ factor(year) *
+      (smoking + drinking + borough),
+    data = bootstrap_data
+  )
+
+  model_coefficients <- coef(bootstrap_model)
+
+  tibble(
+    smoking_difference = unname(
+      model_coefficients["factor(year)2023:smoking"]
+    ),
+    drinking_difference = unname(
+      model_coefficients["factor(year)2023:drinking"]
+    )
+  )
+}
+
+bootstrap_results <- map_dfr(
+  seq_len(bootstrap_iterations),
+  function(i) bootstrap_once(behavior_data)
+)
+
+bootstrap_long <- bootstrap_results |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "behavior",
+    values_to = "difference"
+  ) |>
+  mutate(
+    behavior = recode(
+      behavior,
+      smoking_difference = "Current smoking",
+      drinking_difference = "Binge drinking"
+    )
+  )
+
+bootstrap_summary <- bootstrap_long |>
+  group_by(behavior) |>
+  summarise(
+    bootstrap_mean = mean(difference),
+    bootstrap_se = sd(difference),
+    conf_low = quantile(difference, 0.025),
+    conf_high = quantile(difference, 0.975),
+    .groups = "drop"
+  )
+
+bootstrap_summary |>
+  knitr::kable(
+    digits = 3,
+    col.names = c(
+      "Behavior",
+      "Bootstrap mean",
+      "Bootstrap std. error",
+      "95% CI lower",
+      "95% CI upper"
+    ),
+    caption = "Stratified bootstrap estimates of coefficient differences"
+  )
+```
+
+```{r}
+#| label: fig-bootstrap-distributions
+#| fig-cap: "Empirical bootstrap distributions of differences in behavioral coefficients."
+#| fig-width: 10
+#| fig-height: 4.5
+
+ggplot(
+  bootstrap_long,
+  aes(x = difference, fill = behavior)
+) +
+  geom_histogram(
+    bins = 35,
+    color = "white",
+    alpha = 0.85
+  ) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+  facet_wrap(~ behavior, nrow = 1) +
+  scale_fill_manual(
+    values = c(
+      "Current smoking" = "#487EAE",
+      "Binge drinking" = "#CB6075"
+    )
+  ) +
+  labs(
+    title = "Bootstrap Distributions of Coefficient Differences",
+    subtitle = "2,000 stratified bootstrap replications",
+    x = "Estimated difference: 2023 minus 2019",
+    y = "Frequency",
+    caption = "Dashed lines indicate no difference between study periods."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "none",
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+The bootstrap supports the interaction results. The smoking coefficient difference has a mean of 0.059 and a 95% interval of −0.019 to 0.135, which includes zero. For binge drinking, the mean is 0.195 and the interval is 0.089 to 0.299, which excludes zero.
+
+Bootstrap standard errors are approximately 15% larger for smoking and 19% larger for binge drinking than their conventional regression counterparts. Despite the wider intervals, both approaches lead to the same substantive conclusions. The bootstrap therefore provides a useful additional check on the uncertainty of the estimated differences, subject to the dependence limitations discussed below.
+
+# Limitations
+
+CDC PLACES provides modeled estimates rather than direct measurements of every resident, and the regression models do not propagate CDC estimation uncertainty.
+
+CDC also cautions that the current PLACES modeling procedure does not support tracking local changes over time (CDC, 2024). Differences between releases may reflect changes in modeling or population inputs as well as real neighborhood change. Because the models already incorporate demographic, education, and poverty information, adjusted associations warrant additional caution.
+
+The analysis is ecological: tract-level relationships cannot establish individual-level associations or causal effects. Borough controls also cannot account for all potential confounders, including income, age, physical activity, food access, and the built environment.
+
+Changes in tract boundaries and population composition limit comparisons across releases, even among shared identifiers. Unweighted tract averages are not population-level prevalence estimates. The study also cannot isolate pandemic effects from other changes between years.
+
+Finally, the diagnostics indicate heteroskedasticity and departures from normality. Neither conventional inference nor the individual-tract bootstrap fully accounts for spatial dependence or dependence between releases. The statistical evidence should therefore be interpreted with these limitations in mind.
+
+
+# Conclusion
+
+Smoking remained a consistent positive correlate of neighborhood obesity after adjustment, with insufficient evidence that its association changed between 2019 and 2023. Binge drinking showed a more complex pattern: negative unadjusted correlations in both years, but a significant shift toward a more positive adjusted coefficient. Both findings were supported by the shared-tract sensitivity analysis and stratified bootstrap. Importantly, the shift in the binge drinking coefficient does not establish a positive adjusted association in 2023.
+
+For the overarching question, smoking is the stronger behavioral marker of neighborhood obesity. Each additional percentage point of smoking corresponds to roughly 0.9–1.0 points higher obesity in both periods, after adjusting for borough and binge drinking. Binge drinking’s adjusted association is small, so its negative raw correlation should not be read as protective. Differences between periods describe two modeled releases rather than pandemic effects. These results provide a behavioral baseline for comparison with the group’s health, environmental, and sociodemographic findings.
+
+# References
+
+Black, J. L., Macinko, J., Dixon, L. B., & Fryer, G. E., Jr. (2010). Neighborhoods and obesity in New York City. *Health & Place, 16*(3), 489–499. [https://doi.org/10.1016/j.healthplace.2009.12.007](https://doi.org/10.1016/j.healthplace.2009.12.007)
+
+Centers for Disease Control and Prevention (CDC). (2021). *PLACES: Census tract data (GIS friendly format), 2021 release* [Data set]. [https://data.cdc.gov/d/mb5y-ytti](https://data.cdc.gov/d/mb5y-ytti)
+
+Centers for Disease Control and Prevention (CDC). (2024). PLACES FAQs: Using the data. 
+[https://www.cdc.gov/places/faqs/using-data/index.html](https://www.cdc.gov/places/faqs/using-data/index.html)
+
+Centers for Disease Control and Prevention (CDC). (2025a). *PLACES: Census tract data (GIS friendly format), 2025 release* [Data set]. [https://data.cdc.gov/d/yjkw-uj5s](https://data.cdc.gov/d/yjkw-uj5s)
+
+Centers for Disease Control and Prevention (CDC). (2025b). *PLACES methodology*. [https://www.cdc.gov/places/methodology/](https://www.cdc.gov/places/methodology/)
+
+U.S. Census Bureau. (2019). *2019 national census tracts Gazetteer file* [Data set]. [Download data](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2019_Gazetteer/2019_Gaz_tracts_national.zip)
+
+U.S. Census Bureau. (2023). *2023 national census tracts Gazetteer file* [Data set]. [Download data](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2023_Gazetteer/2023_Gaz_tracts_national.zip)
+
+
+
+
