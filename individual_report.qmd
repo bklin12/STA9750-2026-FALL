@@ -1652,5 +1652,8 @@ U.S. Census Bureau. (2019). *2019 national census tracts Gazetteer file* [Data s
 U.S. Census Bureau. (2023). *2023 national census tracts Gazetteer file* [Data set]. [Download data](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2023_Gazetteer/2023_Gaz_tracts_national.zip)
 
 
+::: {.callout-note collapse="true" title="AI Usage Statement"}
 
-
+ChatGPT was used to help write the code, provide additional background information, debugging, as well as statistical interpretation. I personally executed the code, reviewed the outputs, and evaluated the findings in regards to the research question
+ 
+:::
